@@ -1,0 +1,54 @@
+{
+  "starting_balance": 1000,
+  "available": 1000.08,
+  "in_trades": 0,
+  "total_pnl": 0.08,
+  "created": "2026-05-26T12:59:17.056958",
+  "last_updated": "2026-05-26T15:08:06.914506",
+  "daily": {
+    "date": "2026-05-26",
+    "trades": 2,
+    "budget_used": 500.0
+  },
+  "trades": [
+    {
+      "entry_price": 76930.17,
+      "exit_price": 77459.65,
+      "leverage": 1,
+      "lev_label": "1x SPOT — קנייה רגילה",
+      "trade_amount": 250,
+      "position_size": 250,
+      "price_pct": 0.69,
+      "cap_pnl_pct": 0.69,
+      "pnl_usd": 1.73,
+      "result": "win",
+      "close_reason": "win",
+      "open_time": "2026-05-26T13:23:09.640701",
+      "close_time": "2026-05-26T13:36:47.571463"
+    },
+    {
+      "entry_price": 77439.99,
+      "exit_price": 76930.01,
+      "leverage": 1,
+      "lev_label": "1x SPOT — קנייה רגילה",
+      "trade_amount": 250,
+      "position_size": 250,
+      "price_pct": -0.66,
+      "cap_pnl_pct": -0.66,
+      "pnl_usd": -1.65,
+      "result": "loss",
+      "close_reason": "loss",
+      "open_time": "2026-05-26T14:07:57.058521",
+      "close_time": "2026-05-26T15:08:06.898880"
+    }
+  ],
+  "stats": {
+    "total": 2,
+    "wins": 1,
+    "losses": 1,
+    "timeouts": 0,
+    "win_rate": 50.0,
+    "avg_win_pct": 0.69,
+    "avg_loss_pct": -0.66
+  }
+}

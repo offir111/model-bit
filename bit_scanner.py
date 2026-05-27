@@ -805,8 +805,19 @@ MODELBIT_TOKEN = "mb2025"
 def pull_from_server():
     """
     מוריד מצב תיק + פוזיציות מ-Railway לפני ריצה.
-    נחוץ ב-GitHub Actions שם אין קבצים מקומיים.
+    אם הקבצים כבר קיימים מקומית (מ-GitHub repo) — משתמש בהם ישירות.
     """
+    # אם הקבצים כבר קיימים (נמשכו מ-GitHub repo) — אין צורך לטעון מ-Railway
+    if os.path.exists(PORTFOLIO_FILE):
+        try:
+            with open(PORTFOLIO_FILE, encoding='utf-8') as f:
+                pf = json.load(f)
+            total = round(pf.get('available', 0) + pf.get('in_trades', 0), 2)
+            print(f"  📁 תיק נטען מ-GitHub repo: ${total:,.2f}")
+            return True
+        except Exception:
+            pass  # אם הקובץ פגום — ממשיך למשוך מ-Railway
+
     import urllib.request as _ur
     try:
         url = f"{RAILWAY_URL}/api/modelbit/state?token={MODELBIT_TOKEN}"

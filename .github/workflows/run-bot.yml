@@ -24,3 +24,12 @@ jobs:
           KUCOIN_API_SECRET: ${{ secrets.KUCOIN_API_SECRET }}
           KUCOIN_PASSPHRASE: ${{ secrets.KUCOIN_PASSPHRASE }}
         run: python bit_scanner.py
+
+      - name: Save portfolio history to GitHub
+        run: |
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          mkdir -p data
+          git add data/portfolio.json data/open_positions.json data/performance_log.json 2>/dev/null || true
+          git diff --staged --quiet || git commit -m "bot: update portfolio $(date -u '+%Y-%m-%d %H:%M UTC')"
+          git push || true

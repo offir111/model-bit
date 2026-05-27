@@ -1,5 +1,5 @@
 .env
-data/
+data/signals_*.json
 __pycache__/
 *.pyc
 *.pyo
