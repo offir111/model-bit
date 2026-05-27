@@ -2,7 +2,7 @@ name: Model BIT Scanner
 
 on:
   schedule:
-    - cron: '0 * * * *'   # כל שעה בדיוק
+    - cron: '*/15 * * * *'   # כל 15 דקות
   workflow_dispatch:        # הפעלה ידנית מ-GitHub
 
 jobs:
