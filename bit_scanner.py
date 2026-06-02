@@ -6,6 +6,7 @@ Execution: KuCoin API (requires API key)
 Strategy:  Multi-Timeframe BTC Analysis
            4h trend filter + 15m entry signal
            RSI / MACD / Bollinger / ADX / OBV / EMA
+           SMC/ICT: FVG / Order Block / Liquidity Sweep
 
 Run: python bit_scanner.py
 """
@@ -231,6 +232,132 @@ def calc_obv(df):
 
 
 # ─────────────────────────────────────────────────────────────────
+# SMC / ICT INDICATORS — Smart Money Concepts
+# ─────────────────────────────────────────────────────────────────
+
+def detect_fvg(df, lookback=30):
+    """
+    Fair Value Gap (FVG) — חלל מחיר בין נרות שלא מולא.
+    Bullish FVG: candle[i].low > candle[i-2].high  →  אזור תמיכה / ביקוש
+    מחזיר את ה-FVG הבולאי הקרוב ביותר מתחת למחיר הנוכחי.
+    """
+    current_price = float(df.iloc[-1]["close"])
+    fvgs = []
+
+    start = max(2, len(df) - lookback)
+    for i in range(start, len(df)):
+        low_i    = float(df.iloc[i]["low"])
+        high_im2 = float(df.iloc[i - 2]["high"])
+
+        # Bullish FVG — gap up: low של נר i מעל high של נר i-2
+        if low_i > high_im2:
+            fvgs.append({
+                "type":   "bullish",
+                "top":    low_i,
+                "bottom": high_im2,
+                "mid":    round((low_i + high_im2) / 2, 2),
+                "idx":    i,
+            })
+
+    # FVG תקף: מתחת למחיר הנוכחי (אזור תמיכה שלא נמלא)
+    below = [f for f in fvgs if f["bottom"] < current_price < f["top"] * 1.005]
+    if not below:
+        below = [f for f in fvgs if f["top"] < current_price]
+
+    if not below:
+        return None
+
+    # הכי קרוב למחיר
+    nearest = max(below, key=lambda f: f["bottom"])
+
+    # בדוק האם המחיר קרוב ל-FVG (בתוך 0.5%)
+    dist_pct = abs(current_price - nearest["mid"]) / current_price * 100
+    nearest["dist_pct"] = round(dist_pct, 3)
+    nearest["near"]     = dist_pct < 0.5
+
+    return nearest
+
+
+def detect_order_block(df, lookback=40):
+    """
+    Order Block (OB) — הנר הדובי האחרון לפני תנועה בולאית חזקה.
+    מציין אזור שבו 'כסף גדול' נכנס לקנייה.
+    מחזיר את ה-OB הקרוב ביותר מתחת למחיר הנוכחי.
+    """
+    current_price = float(df.iloc[-1]["close"])
+    start = max(3, len(df) - lookback)
+
+    for i in range(len(df) - 3, start, -1):
+        is_bearish    = df.iloc[i]["close"] < df.iloc[i]["open"]
+        next1_bullish = df.iloc[i + 1]["close"] > df.iloc[i + 1]["open"]
+        next2_bullish = df.iloc[i + 2]["close"] > df.iloc[i + 2]["open"]
+
+        # OB = נר דובי שאחריו 2 נרות בולאיים עוקבים (תנועה מוסדית)
+        if is_bearish and next1_bullish and next2_bullish:
+            ob_high = float(df.iloc[i]["open"])   # גוף עליון
+            ob_low  = float(df.iloc[i]["close"])  # גוף תחתון
+
+            # OB חייב להיות מתחת למחיר הנוכחי (פעל כתמיכה)
+            if ob_low < current_price:
+                dist_pct = (current_price - ob_high) / current_price * 100
+                return {
+                    "high":     round(ob_high, 2),
+                    "low":      round(ob_low,  2),
+                    "mid":      round((ob_high + ob_low) / 2, 2),
+                    "idx":      i,
+                    "dist_pct": round(dist_pct, 3),
+                    "near":     dist_pct < 1.0,   # מחיר בטווח 1% מה-OB
+                }
+
+    return None
+
+
+def detect_liquidity_sweep(df, lookback=50, tolerance_pct=0.15):
+    """
+    Liquidity Sweep — מחיר סחף equal lows (stop hunt) וחזר מעלה.
+    סיגנל: כסף גדול הפעיל סטופים של קטנים ואז קנה.
+    מחזיר True אם יש sweep + reversal ב-lookback האחרונים.
+    """
+    if len(df) < lookback + 5:
+        return {"found": False}
+
+    recent = df.iloc[-lookback:].reset_index(drop=True)
+    current_price = float(df.iloc[-1]["close"])
+
+    for i in range(5, len(recent) - 2):
+        candle      = recent.iloc[i]
+        candle_low  = float(candle["low"])
+        candle_cls  = float(candle["close"])
+        candle_opn  = float(candle["open"])
+
+        # מצא lows דומים 10–30 נרות לפני
+        prior = recent.iloc[max(0, i - 30): i - 3]
+        if len(prior) < 5:
+            continue
+
+        prior_lows = prior["low"].values
+        avg_low    = prior_lows.mean()
+
+        # sweep: wick ירד מתחת לממוצע lows ב-tolerance%, וסגר מעל
+        swept  = candle_low  < avg_low * (1 - tolerance_pct / 100)
+        recov  = candle_cls  > avg_low                         # סגירה מעל lows
+        after_up = all(
+            float(recent.iloc[j]["close"]) > candle_cls
+            for j in range(i + 1, min(i + 3, len(recent)))
+        )
+
+        if swept and recov and after_up and current_price > candle_cls:
+            return {
+                "found":        True,
+                "swept_price":  round(candle_low, 2),
+                "recovered_to": round(candle_cls, 2),
+                "candles_ago":  len(recent) - 1 - i,
+            }
+
+    return {"found": False}
+
+
+# ─────────────────────────────────────────────────────────────────
 # 4H TREND FILTER — כיוון ה-Bitcoin על טווח ארוך
 # ─────────────────────────────────────────────────────────────────
 
@@ -390,9 +517,21 @@ def analyze_btc_15m():
     conditions["above_ma50"]  = bool(last["close"] > ma50_val)  if ma50_val  > 0 else False
     conditions["above_ma200"] = bool(last["close"] > ma200_val) if ma200_val > 0 else False
 
+    # ── SMC / ICT — Smart Money Concepts ─────────────────────────
+    fvg   = detect_fvg(df,               lookback=30)
+    ob    = detect_order_block(df,       lookback=40)
+    sweep = detect_liquidity_sweep(df,   lookback=50)
+
+    # FVG: מחיר עברה/קרוב ל-Fair Value Gap בולאי
+    conditions["near_fvg"]     = bool(fvg   is not None)
+    # Order Block: יש OB בולאי מתחת — אזור ביקוש מוסדי
+    conditions["order_block"]  = bool(ob    is not None and ob.get("near", False))
+    # Liquidity Sweep: מחיר עשה stop-hunt ל-lows וחזר מעלה
+    conditions["liq_sweep"]    = bool(sweep.get("found", False))
+
     # ── ציון ─────────────────────────────────────────────────────
     score     = sum(conditions.values())
-    score_max = len(conditions)  # 9 (7 מקורי + above_ma50 + above_ma200)
+    score_max = len(conditions)  # 12 (9 מקורי + 3 SMC)
     signal    = score >= SCORE_THRESHOLD
 
     atr_val = float(last["atr"]) if not pd.isna(last["atr"]) else 0
@@ -421,6 +560,10 @@ def analyze_btc_15m():
         "ema50":         round(float(last["ema50"]), 2),
         "ma50":          round(ma50_val,  2) if ma50_val  > 0 else 0,
         "ma200":         round(ma200_val, 2) if ma200_val > 0 else 0,
+        # ── SMC / ICT ─────────────────────────────────────────────
+        "fvg":           fvg,
+        "order_block":   ob,
+        "liq_sweep":     sweep,
     }
 
 
@@ -1139,6 +1282,24 @@ def run_scanner():
     print(f"     Score : {result['score']}/{result['score_max']}  (סף: {SCORE_THRESHOLD})")
     print(f"     Intel : {intel_score_val}/10  ({'✅ נוח' if intel_favorable else '⚠️ ניטרלי'})")
 
+    # ── הדפסת SMC ────────────────────────────────────────────────
+    fvg_r  = result.get("fvg")
+    ob_r   = result.get("order_block")
+    sw_r   = result.get("liq_sweep", {})
+    if fvg_r:
+        print(f"     FVG   : ✅ ${fvg_r['bottom']:,.0f}–${fvg_r['top']:,.0f}  (mid=${fvg_r['mid']:,.0f}  dist={fvg_r['dist_pct']}%)")
+    else:
+        print(f"     FVG   : ❌ לא זוהה")
+    if ob_r:
+        near_tag = "✅ קרוב" if ob_r.get("near") else "⚠️ רחוק"
+        print(f"     OB    : ✅ ${ob_r['low']:,.0f}–${ob_r['high']:,.0f}  ({near_tag}  dist={ob_r['dist_pct']}%)")
+    else:
+        print(f"     OB    : ❌ לא זוהה")
+    if sw_r.get("found"):
+        print(f"     Sweep : ✅ סחף ${sw_r['swept_price']:,.0f} → חזרה ${sw_r['recovered_to']:,.0f}  לפני {sw_r['candles_ago']} נרות")
+    else:
+        print(f"     Sweep : ❌ לא זוהה")
+
     cond_str = "  תנאים: "
     for k, v in result["conditions"].items():
         cond_str += f"{'✅' if v else '❌'}{k}  "
@@ -1203,6 +1364,15 @@ def run_scanner():
                 atr_val  = result.get("atr", 0)
                 raw_stop = entry - ATR_STOP_MULT * atr_val if atr_val > 0 else entry * 0.99
                 stop_basis = "ATR"
+
+            # ── SMC Stop: אם יש Order Block — שקול להשתמש בתחתיתו כסטופ ──
+            ob_data = result.get("order_block")
+            if ob_data and ob_data.get("low", 0) > 0:
+                ob_stop = ob_data["low"] * (1 - STOP_BUFFER_PCT / 100)
+                # העדף OB-stop אם הוא גבוה מ-ATR/ריוורסל stop (סטופ הדוק יותר)
+                if ob_stop > raw_stop and ob_stop < entry:
+                    raw_stop   = ob_stop
+                    stop_basis = f"Order Block (${ob_data['low']:,.0f})"
 
             max_stop_floor = entry * (1 - MAX_STOP_PCT / 100)
             stop_price     = round(max(raw_stop, max_stop_floor), 2)
